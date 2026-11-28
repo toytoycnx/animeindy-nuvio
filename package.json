@@ -1,13 +1,12 @@
 {
-  "name": "animeindy-stremio-addon",
-  "version": "0.1.0",
+  "name": "animeindy-nuvio",
+  "version": "1.0.1",
   "private": true,
-  "description": "Unofficial Stremio catalog and source-link add-on for ANIMEiNDY",
-  "main": "server.js",
-  "scripts": {"start": "node server.js"},
-  "engines": {"node": ">=20"},
-  "dependencies": {
-    "cheerio": "^1.0.0",
-    "stremio-addon-sdk": "^1.6.10"
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }
+ 
