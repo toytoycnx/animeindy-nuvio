@@ -1,377 +1,256 @@
 const SITE = "https://indy-anime.net";
+const HOST = new URL(SITE).hostname;
 const ADDON_ID = "th.animeindy.nuvio";
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
+const PAGE_SIZE = 20;
 
 const CATALOGS = [
-{ id: "latest", name: "อนิเมะตอนล่าสุด", path: "/" },
-{ id: "top50", name: "TOP 50 อนิเมะ", path: "/top-50-anime/" },
-{ id: "dub", name: "อนิเมะพากย์ไทย", path: "/lang/dub-tha-ani/" },
-{ id: "sub", name: "อนิเมะซับไทย", path: "/lang/sub-thai/" },
-{ id: "all", name: "อนิเมะทั้งหมด", path: "/anime/" }
+  { id: "latest", name: "อนิเมะตอนล่าสุด", path: "/" },
+  { id: "top50", name: "TOP 50 อนิเมะ", path: "/top-50-anime/" },
+  { id: "dub", name: "อนิเมะพากย์ไทย", path: "/lang/dub-tha-ani/" },
+  { id: "sub", name: "อนิเมะซับไทย", path: "/lang/sub-thai/" },
+  { id: "all", name: "อนิเมะทั้งหมด", path: "/anime/" }
 ];
 
 const HEADERS = {
-"User-Agent": "Mozilla/5.0 (compatible; AnimeIndyNuvio/1.0)",
-"Accept": "text/html"
+  "User-Agent": "Mozilla/5.0 (compatible; AnimeIndyNuvio/1.0.2)",
+  "Accept": "text/html,application/xhtml+xml"
 };
 
 function json(data, status = 200) {
-return new Response(JSON.stringify(data), {
-status,
-headers: {
-"Content-Type": "application/json; charset=utf-8",
-"Access-Control-Allow-Origin": "*",
-"Cache-Control": "public, max-age=300"
-}
-});
-}
-
-function decodeId(id) {
-try {
-return decodeURIComponent(id);
-} catch {
-return id;
-}
-}
-
-function encodeId(value) {
-const bytes = new TextEncoder().encode(value);
-let binary = "";
-bytes.forEach(b => binary += String.fromCharCode(b));
-return btoa(binary)
-.replace(/+/g, "-")
-.replace(///g, "_")
-.replace(/=+$/, "");
-}
-
-function decodeBase64Id(value) {
-try {
-let s = value.replace(/-/g, "+").replace(/_/g, "/");
-while (s.length % 4) s += "=";
-const binary = atob(s);
-const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-return new TextDecoder().decode(bytes);
-} catch {
-return "";
-}
-}
-
-function cleanText(value) {
-return (value || "")
-.replace(/<[^>]*>/g, " ")
-.replace(/ /g, " ")
-.replace(/’/g, "'")
-.replace(/–/g, "-")
-.replace(/&/g, "&")
-.replace(/"/g, '"')
-.replace(/\s+/g, " ")
-.trim();
-}
-
-function absoluteUrl(url) {
-try {
-return new URL(url, SITE).href;
-} catch {
-return "";
-}
-}
-
-async function fetchPage(path) {
-const response = await fetch(absoluteUrl(path), {
-headers: HEADERS,
-redirect: "follow"
-});
-
-if (!response.ok) {
-throw new Error("Website returned " + response.status);
-}
-
-return await response.text();
-}
-
-function extractItems(html) {
-const results = [];
-const seen = new Set();
-
-const pattern = /<a\b([^>]href=""'" ([^"']+)["'][^>])>([\s\S]*?)</a>/gi;
-let match;
-
-while ((match = pattern.exec(html)) !== null) {
-const attrs = match[1];
-const href = absoluteUrl(match[2]);
-const content = match[3];
-
-if (!href || !href.startsWith(SITE)) continue;
-if (seen.has(href)) continue;
-
-const path = new URL(href).pathname;
-
-if (
-  path === "/" ||
-  path.includes("/lang/") ||
-  path.includes("/top-50") ||
-  path.includes("/tag/") ||
-  path.includes("/category/") ||
-  path.includes("/page/")
-) continue;
-
-const titleMatch =
-  attrs.match(/title=["']([^"']+)["']/i);
-
-const imgMatch =
-  content.match(/<img\b[^>]*(?:data-src|src)=["']([^"']+)["']/i);
-
-let title = cleanText(
-  titleMatch ? titleMatch[1] : content
-);
-
-if (!title && imgMatch) {
-  title = "Anime";
-}
-
-if (!title || title.length < 2) continue;
-
-const image = imgMatch
-  ? absoluteUrl(imgMatch[1])
-  : "";
-
-seen.add(href);
-
-results.push({
-  id: encodeId(href),
-  type: "series",
-  name: title,
-  poster: image || undefined,
-  posterShape: "poster"
-});
-
-}
-
-return results;
-}
-
-function getCatalog(id) {
-return CATALOGS.find(c => c.id === id);
-}
-
-async function catalog(id, extra) {
-const config = getCatalog(id);
-if (!config) return { metas: [] };
-
-let path = config.path;
-let search = "";
-
-if (extra) {
-const params = new URLSearchParams(extra);
-search = params.get("search") || "";
-const skip = Number(params.get("skip") || 0);
-
-if (search) {
-  path = "/?s=" + encodeURIComponent(search);
-} else if (skip > 0) {
-  path += "page/" + (Math.floor(skip / 20) + 2) + "/";
-}
-
-}
-
-const html = await fetchPage(path);
-let items = extractItems(html);
-
-if (search) {
-const term = search.toLowerCase();
-items = items.filter(x => x.name.toLowerCase().includes(term));
-}
-
-const offset = extra
-? Number(new URLSearchParams(extra).get("skip") || 0)
-: 0;
-
-return {
-metas: items.slice(offset, offset + 20)
-};
-}
-
-async function metadata(id) {
-const url = decodeBase64Id(id);
-if (!url.startsWith(SITE)) {
-return { meta: null };
-}
-
-const html = await fetchPage(url);
-const titleMatch = html.match(/<h1[^>]>([\s\S]?)</h1>/i);
-const imageMatch = html.match(
-/<img\b[^>]*(?:data-src|src)=""'" ([^"']+)["']/i
-);
-
-const descriptionMatch = html.match(
-/<meta\s+name=["']description["']\s+content=""'" ([^"']*)["']/i
-);
-
-const title = cleanText(
-titleMatch ? titleMatch[1] : "Anime"
-);
-
-const videos = [];
-const episodePattern =
-/<a\b[^>]href=""'" ([^"']+)["'][^>]>([\s\S]*?)</a>/gi;
-
-let match;
-let episode = 0;
-
-while ((match = episodePattern.exec(html)) !== null) {
-const episodeUrl = absoluteUrl(match[1]);
-const textValue = cleanText(match[2]);
-
-if (!episodeUrl.startsWith(SITE)) continue;
-if (!/ตอนที่|episode/i.test(textValue)) continue;
-
-episode++;
-
-videos.push({
-  id: id + ":" + episode,
-  title: textValue || "Episode " + episode,
-  season: 1,
-  episode: episode,
-  available: true,
-  overview: "",
-  thumbnail: undefined
-});
-
-if (videos.length >= 300) break;
-
-}
-
-return {
-meta: {
-id: id,
-type: "series",
-name: title,
-poster: imageMatch
-? absoluteUrl(imageMatch[1])
-: undefined,
-description: descriptionMatch
-? cleanText(descriptionMatch[1])
-: "",
-videos: videos
-}
-};
-}
-
-async function stream(id) {
-const parts = id.split(":");
-const baseId = parts[0];
-const url = decodeBase64Id(baseId);
-
-if (!url.startsWith(SITE)) {
-return { streams: [] };
-}
-
-return {
-streams: [{
-name: "ANIMEiNDY",
-title: "เปิดหน้าตอนบนเว็บไซต์",
-externalUrl: url
-}]
-};
-}
-
-function manifest() {
-return {
-id: ADDON_ID,
-version: VERSION,
-name: "ANIMEiNDY",
-description: "Anime catalog from ANIMEiNDY",
-types: ["series"],
-idPrefixes: [],
-resources: [
-"catalog",
-{ name: "meta", types: ["series"] },
-{ name: "stream", types: ["series"] }
-],
-catalogs: CATALOGS.map(c => ({
-type: "series",
-id: c.id,
-name: c.name,
-extra: [
-{ name: "search" },
-{ name: "skip" }
-],
-pageSize: 20
-}))
-};
-}
-
-export default {
-async fetch(request) {
-const url = new URL(request.url);
-const path = url.pathname;
-
-if (request.method === "OPTIONS") {
-  return new Response(null, {
+  return new Response(JSON.stringify(data), {
+    status,
     headers: {
+      "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type"
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Cache-Control": "public, max-age=180"
     }
   });
 }
 
-try {
-  if (path === "/") {
-    return json({
-      addon: "ANIMEiNDY",
-      version: VERSION,
-      status: "running"
+function encodeId(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeBase64Id(value) {
+  try {
+    let base64 = String(value).replace(/-/g, "+").replace(/_/g, "/");
+    while (base64.length % 4) base64 += "=";
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return "";
+  }
+}
+
+function safeSiteUrl(value) {
+  try {
+    const url = new URL(value, SITE);
+    return url.protocol === "https:" && url.hostname === HOST ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function attr(tag, names) {
+  for (const name of names) {
+    const re = new RegExp("\\b" + name + "\\s*=\\s*([\"'])(.*?)\\1", "i");
+    const match = tag.match(re);
+    if (match) return match[2];
+  }
+  return "";
+}
+
+function cleanText(value) {
+  return String(value || "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fetchPage(pathOrUrl) {
+  const target = safeSiteUrl(pathOrUrl);
+  if (!target) throw new Error("Invalid source URL");
+  const response = await fetch(target, { headers: HEADERS, redirect: "follow" });
+  if (!safeSiteUrl(response.url)) throw new Error("Redirected outside source website");
+  if (!response.ok) throw new Error("Website returned HTTP " + response.status);
+  return response.text();
+}
+
+function extractItems(html) {
+  const results = [];
+  const seen = new Set();
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let match;
+
+  while ((match = re.exec(html)) !== null) {
+    const href = safeSiteUrl(attr(match[1], ["href"]));
+    if (!href || seen.has(href)) continue;
+    const path = new URL(href).pathname.toLowerCase();
+    if (path === "/" || /\/(lang|tag|category|page|author|wp-content|wp-admin)\//.test(path)) continue;
+
+    const title = cleanText(attr(match[1], ["title", "aria-label"]) || match[2]);
+    if (!title || title.length < 2 || /^(อ่านเพิ่มเติม|ดูเพิ่มเติม|next|previous)$/i.test(title)) continue;
+
+    const img = match[2].match(/<img\b[^>]*>/i);
+    const poster = img ? safeSiteUrl(attr(img[0], ["data-src", "data-lazy-src", "src"])) : "";
+    seen.add(href);
+    results.push({
+      id: encodeId(href),
+      type: "series",
+      name: title,
+      ...(poster ? { poster } : {}),
+      posterShape: "poster"
     });
   }
-
-  if (path === "/manifest.json") {
-    return json(manifest());
-  }
-
-  const catalogMatch = path.match(
-    /^\/catalog\/series\/([^/]+)(?:\/([^/]+))?\.json$/
-  );
-
-  if (catalogMatch) {
-    return json(
-      await catalog(
-        decodeId(catalogMatch[1]),
-        catalogMatch[2]
-          ? decodeId(catalogMatch[2])
-          : ""
-      )
-    );
-  }
-
-  const metaMatch = path.match(
-    /^\/meta\/series\/(.+)\.json$/
-  );
-
-  if (metaMatch) {
-    return json(
-      await metadata(decodeId(metaMatch[1]))
-    );
-  }
-
-  const streamMatch = path.match(
-    /^\/stream\/series\/(.+)\.json$/
-  );
-
-  if (streamMatch) {
-    return json(
-      await stream(decodeId(streamMatch[1]))
-    );
-  }
-
-  return json({ error: "Not found" }, 404);
-
-} catch (error) {
-  return json({
-    error: "Addon error",
-    message: String(error.message || error)
-  }, 200);
+  return results;
 }
 
+async function catalog(id, extra) {
+  const config = CATALOGS.find(item => item.id === id);
+  if (!config) return { metas: [] };
+  const params = new URLSearchParams(extra || "");
+  const search = (params.get("search") || "").trim();
+  const skip = Math.max(0, Number.parseInt(params.get("skip") || "0", 10) || 0);
+  const page = Math.floor(skip / PAGE_SIZE) + 1;
+  let path = config.path;
+
+  if (search) path = "/?s=" + encodeURIComponent(search);
+  else if (page > 1) path = path.replace(/\/$/, "") + "/page/" + page + "/";
+
+  let items = extractItems(await fetchPage(path));
+  if (search) {
+    const term = search.toLocaleLowerCase();
+    items = items.filter(item => item.name.toLocaleLowerCase().includes(term));
+  }
+  return { metas: items.slice(0, PAGE_SIZE) };
 }
+
+async function metadata(id) {
+  const url = safeSiteUrl(decodeBase64Id(id));
+  if (!url) return { meta: null };
+  const html = await fetchPage(url);
+  const h1 = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  const titleTag = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const title = cleanText(h1 ? h1[1] : (titleTag ? titleTag[1] : "Anime")) || "Anime";
+  const imageTag = html.match(/<img\b[^>]*>/i);
+  const poster = imageTag ? safeSiteUrl(attr(imageTag[0], ["data-src", "data-lazy-src", "src"])) : "";
+  const descTag = html.match(/<meta\b(?=[^>]*\bname\s*=\s*["']description["'])[^>]*>/i);
+  const description = descTag ? cleanText(attr(descTag[0], ["content"])) : "";
+
+  const videos = [];
+  const seen = new Set();
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = re.exec(html)) !== null && videos.length < 300) {
+    const episodeUrl = safeSiteUrl(attr(match[1], ["href"]));
+    const episodeTitle = cleanText(attr(match[1], ["title"]) || match[2]);
+    if (!episodeUrl || !/(ตอนที่|episode|ep\.?\s*\d+)/i.test(episodeTitle) || seen.has(episodeUrl)) continue;
+    seen.add(episodeUrl);
+    const number = episodeTitle.match(/(?:ตอนที่|episode|ep\.?\s*)(\d+(?:\.\d+)?)/i);
+    videos.push({
+      id: encodeId(episodeUrl),
+      title: episodeTitle,
+      season: 1,
+      episode: number ? Number(number[1]) : videos.length + 1,
+      available: true
+    });
+  }
+  videos.sort((a, b) => a.episode - b.episode);
+
+  return {
+    meta: {
+      id,
+      type: "series",
+      name: title,
+      ...(poster ? { poster } : {}),
+      description,
+      videos
+    }
+  };
+}
+
+async function stream(id) {
+  const url = safeSiteUrl(decodeBase64Id(id));
+  if (!url) return { streams: [] };
+  return {
+    streams: [{
+      name: "ANIMEiNDY",
+      title: "เปิดหน้าตอนบนเว็บไซต์ ANIMEiNDY",
+      externalUrl: url
+    }]
+  };
+}
+
+function manifest() {
+  return {
+    id: ADDON_ID,
+    version: VERSION,
+    name: "ANIMEiNDY",
+    description: "Anime catalog from ANIMEiNDY",
+    types: ["series"],
+    idPrefixes: [],
+    resources: [
+      "catalog",
+      { name: "meta", types: ["series"] },
+      { name: "stream", types: ["series"] }
+    ],
+    catalogs: CATALOGS.map(item => ({
+      type: "series",
+      id: item.id,
+      name: item.name,
+      extra: [{ name: "search" }, { name: "skip" }],
+      pageSize: PAGE_SIZE
+    }))
+  };
+}
+
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type"
+        }
+      });
+    }
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+
+    try {
+      if (path === "/") return json({ addon: "ANIMEiNDY", version: VERSION, status: "running" });
+      if (path === "/manifest.json") return json(manifest());
+
+      let match = path.match(/^\/catalog\/series\/([^/]+)(?:\/([^/]+))?\.json$/);
+      if (match) return json(await catalog(decodeURIComponent(match[1]), match[2] ? decodeURIComponent(match[2]) : ""));
+
+      match = path.match(/^\/meta\/series\/([^/]+)\.json$/);
+      if (match) return json(await metadata(decodeURIComponent(match[1])));
+
+      match = path.match(/^\/stream\/series\/([^/]+)\.json$/);
+      if (match) return json(await stream(decodeURIComponent(match[1])));
+
+      return json({ error: "Not found" }, 404);
+    } catch (error) {
+      return json({ error: "Addon error", message: String(error?.message || error) }, 502);
+    }
+  }
 };
